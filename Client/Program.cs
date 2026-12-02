@@ -26,18 +26,30 @@ namespace Client
             LoadOrCreateConfig();
 
             Console.WriteLine("Менеджер лицензий");
-            Console.WriteLine("=================");
 
             try
             {
                 await ConnectToServerAsync();
+
+                if (!_isConnected)
+                    return;
+
+                var displayTask = Task.Run(DisplayInfoLoopAsync);
+
+                Console.WriteLine("\nНажмите Enter для отключения.");
+
+                Console.ReadLine();
+
+                _isConnected = false;
+
+                _client?.Close();
+
+                await displayTask;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Ошибка подключения: {ex.Message}");
+                Console.WriteLine($"Ошибка: {ex.Message}");
             }
-
-            Console.ReadLine();
         }
 
         static void LoadOrCreateConfig()
@@ -175,6 +187,51 @@ namespace Client
             }
         }
 
+        static async Task DisplayInfoLoopAsync()
+        {
+            while (_isConnected)
+            {
+                Console.Clear();
 
+                IPEndPoint localEndPoint =
+                    (IPEndPoint)_client.Client.LocalEndPoint;
+
+                Console.WriteLine("================================");
+                Console.WriteLine("       ИНФОРМАЦИЯ О ЛИЦЕНЗИИ");
+                Console.WriteLine("================================");
+
+                Console.WriteLine(
+                    $"Дата подключения: {_connectedAt:dd.MM.yyyy}"
+                );
+
+                Console.WriteLine(
+                    $"Время подключения: {_connectedAt:HH:mm:ss}"
+                );
+
+                Console.WriteLine(
+                    $"Продолжительность: {DateTime.Now - _connectedAt:hh\\:mm\\:ss}"
+                );
+
+                Console.WriteLine(
+                    $"IP клиента: {localEndPoint.Address}"
+                );
+
+                Console.WriteLine(
+                    $"Порт клиента: {localEndPoint.Port}"
+                );
+
+                Console.WriteLine(
+                    $"Уникальный код: {_uniqueCode}"
+                );
+
+                Console.WriteLine(
+                    $"Статус: {(_isConnected ? "Подключен" : "Отключен")}"
+                );
+
+                Console.WriteLine("================================");
+
+                await Task.Delay(1000);
+            }
+        }
     }
 }
