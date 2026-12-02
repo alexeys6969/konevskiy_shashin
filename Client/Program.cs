@@ -21,11 +21,13 @@ namespace Client
         private static string _serverIp = "127.0.0.1";
         private static int _serverPort = 5000;
 
+        private static int _renewalIntervalSeconds = 15;
         static async Task Main(string[] args)
         {
             LoadOrCreateConfig();
 
             Console.WriteLine("Менеджер лицензий");
+            Console.WriteLine("=================");
 
             try
             {
@@ -34,6 +36,7 @@ namespace Client
                 if (!_isConnected)
                     return;
 
+                var renewalTask = Task.Run(RenewalLoopAsync);
                 var displayTask = Task.Run(DisplayInfoLoopAsync);
 
                 Console.WriteLine("\nНажмите Enter для отключения.");
@@ -44,12 +47,14 @@ namespace Client
 
                 _client?.Close();
 
-                await displayTask;
+                await Task.WhenAll(renewalTask, displayTask);
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Ошибка: {ex.Message}");
             }
+
+            Console.WriteLine("Клиент завершил работу.");
         }
 
         static void LoadOrCreateConfig()
@@ -67,6 +72,7 @@ namespace Client
                 {
                     _serverIp = config.ServerIp;
                     _serverPort = config.ServerPort;
+                    _renewalIntervalSeconds = config.RenewalIntervalSeconds;
                 }
             }
             else
@@ -87,7 +93,8 @@ namespace Client
                 var config = new ClientConfig
                 {
                     ServerIp = _serverIp,
-                    ServerPort = _serverPort
+                    ServerPort = _serverPort,
+                    RenewalIntervalSeconds = _renewalIntervalSeconds
                 };
 
                 File.WriteAllText(
@@ -233,5 +240,73 @@ namespace Client
                 await Task.Delay(1000);
             }
         }
+
+        static async Task RenewalLoopAsync()
+        {
+            while (_isConnected)
+            {
+                await Task.Delay(_renewalIntervalSeconds * 1000);
+
+                if (!_isConnected)
+                    break;
+
+                try
+                {
+                    string request = JsonSerializer.Serialize(
+                        new
+                        {
+                            Action = "Renew",
+                            UniqueCode = _uniqueCode
+                        }
+                    ) + "\n";
+
+                    byte[] data = Encoding.UTF8.GetBytes(request);
+
+                    await _stream.WriteAsync(data, 0, data.Length);
+
+                    string response = await ReadMessageAsync();
+
+                    using JsonDocument document =
+                        JsonDocument.Parse(response);
+
+                    string status = document.RootElement
+                        .GetProperty("Status")
+                        .GetString();
+
+                    if (status == "Renewed")
+                    {
+                        Console.WriteLine(
+                            $"[{DateTime.Now:HH:mm:ss}] Лицензия подтверждена."
+                        );
+                    }
+                    else if (status == "Disconnected")
+                    {
+                        Console.WriteLine(
+                            "Лицензия отключена сервером."
+                        );
+
+                        _isConnected = false;
+                    }
+                    else
+                    {
+                        Console.WriteLine(
+                            "Неизвестный ответ сервера."
+                        );
+
+                        _isConnected = false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine(
+                        $"Ошибка проверки лицензии: {ex.Message}"
+                    );
+
+                    _isConnected = false;
+                }
+            }
+        }
+
+
     }
 }
