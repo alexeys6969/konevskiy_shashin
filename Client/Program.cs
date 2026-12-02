@@ -1,29 +1,45 @@
 ﻿using Client.Classes;
 using System;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace Client
 {
     class Program
     {
+        private static TcpClient _client;
+        private static NetworkStream _stream;
+
+        private static string _uniqueCode = "";
+        private static DateTime _connectedAt;
+        private static bool _isConnected = false;
+
         private static string _serverIp = "127.0.0.1";
         private static int _serverPort = 5000;
 
-        static void Main(string[] args)
+        static async Task Main(string[] args)
         {
             LoadOrCreateConfig();
 
             Console.WriteLine("Менеджер лицензий");
             Console.WriteLine("=================");
 
-            Console.WriteLine($"IP сервера: {_serverIp}");
-            Console.WriteLine($"Порт сервера: {_serverPort}");
+            try
+            {
+                await ConnectToServerAsync();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Ошибка подключения: {ex.Message}");
+            }
 
             Console.ReadLine();
         }
 
-        // Загрузка или создание конфигурации
         static void LoadOrCreateConfig()
         {
             string path = "client_config.json";
@@ -76,5 +92,89 @@ namespace Client
                 Console.WriteLine("Настройки сохранены!");
             }
         }
+
+        static async Task ConnectToServerAsync()
+        {
+            Console.WriteLine(
+                $"\nПодключение к {_serverIp}:{_serverPort}..."
+            );
+
+            _client = new TcpClient();
+
+            await _client.ConnectAsync(
+                IPAddress.Parse(_serverIp),
+                _serverPort
+            );
+
+            _stream = _client.GetStream();
+
+            string response = await ReadMessageAsync();
+
+            using JsonDocument document =
+                JsonDocument.Parse(response);
+
+            JsonElement root = document.RootElement;
+
+            string status = root.GetProperty("Status").GetString();
+
+            if (status == "Rejected")
+            {
+                Console.WriteLine(
+                    root.GetProperty("Message").GetString()
+                );
+
+                _client.Close();
+                return;
+            }
+
+            if (status == "Success")
+            {
+                _uniqueCode = root
+                    .GetProperty("UniqueCode")
+                    .GetString();
+
+                _connectedAt = DateTime.Now;
+                _isConnected = true;
+
+                Console.WriteLine("Лицензия успешно получена!");
+                Console.WriteLine($"Код: {_uniqueCode}");
+            }
+        }
+
+        static async Task<string> ReadMessageAsync()
+        {
+            StringBuilder builder = new StringBuilder();
+
+            byte[] buffer = new byte[1024];
+
+            while (true)
+            {
+                int bytesRead = await _stream.ReadAsync(
+                    buffer,
+                    0,
+                    buffer.Length
+                );
+
+                if (bytesRead == 0)
+                    throw new Exception("Сервер разорвал соединение.");
+
+                string part = Encoding.UTF8.GetString(
+                    buffer,
+                    0,
+                    bytesRead
+                );
+
+                builder.Append(part);
+
+                string result = builder.ToString();
+
+                int newlineIndex = result.IndexOf('\n');
+
+                if (newlineIndex >= 0)
+                    return result.Substring(0, newlineIndex).Trim();
+            }
+        }
+
+
     }
 }
